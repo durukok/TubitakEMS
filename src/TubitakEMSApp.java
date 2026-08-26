@@ -240,6 +240,7 @@ public class TubitakEMSApp {
             assignedId = inputId;
         }
 
+
         Task task = new Task(title, priority, assignedId);
     }
     private static void updateTaskStatus() {
