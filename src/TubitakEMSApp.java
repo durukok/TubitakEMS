@@ -3,68 +3,41 @@ import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-// ==========================================
-// 1. ENUM TANIMLARI (SABİT VERİ TİPLERİ)
-// ==========================================
+// 1. ENUMLAR
+enum StakeholderType { HOTEL, SPEAKER, JURY, LOGISTICS, VENUE }
+enum ContactStatus { PENDING, CALLED, CONFIRMED, REJECTED }
+enum TaskPriority { LOW, MEDIUM, HIGH, CRITICAL }
+enum TaskStatus { TODO, IN_PROGRESS, DONE }
 
-/**
- * Etkinlik paydaşlarının kategorilerini belirten enum sabiti.
- */
-enum StakeholderType {
-    HOTEL, SPEAKER, JURY, LOGISTICS, VENUE
-}
-
-/**
- * Paydaş iletişim sürecinin güncel aşaması.
- */
-enum ContactStatus {
-    PENDING, CALLED, CONFIRMED, REJECTED
-}
-
-/**
- * Görevlerin önem ve aciliyet derecesi.
- */
-enum TaskPriority {
-    LOW, MEDIUM, HIGH, CRITICAL
-}
-
-/**
- * Görevin yaşam döngüsü durumları.
- */
-enum TaskStatus {
-    TODO, IN_PROGRESS, DONE
-}
-
-// ==========================================
-// 2. MODEL KATMANI (DATA ENTITIES)
-// ==========================================
-
-/**
- * Organizasyonda yer alan harici kişi ve kurumları temsil eden model.
- */
+// 2. PAYDAŞ MODELİ
 class Stakeholder {
     private String id;
     private String name;
     private String contactPerson;
     private String phone;
+    private String iban;
+    private double budget;
     private StakeholderType type;
     private ContactStatus status;
 
-    public Stakeholder(String name, String contactPerson, String phone, StakeholderType type) {
-        // Benzersiz 6 haneli rastgele kimlik üretimi
+    public Stakeholder(String name, String contactPerson, String phone, String iban, double budget, StakeholderType type) {
         this.id = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         this.name = name;
         this.contactPerson = contactPerson;
         this.phone = phone;
+        this.iban = iban;
+        this.budget = budget;
         this.type = type;
         this.status = ContactStatus.PENDING;
     }
 
-    public Stakeholder(String id, String name, String contactPerson, String phone, StakeholderType type, ContactStatus status) {
+    public Stakeholder(String id, String name, String contactPerson, String phone, String iban, double budget, StakeholderType type, ContactStatus status) {
         this.id = id;
         this.name = name;
         this.contactPerson = contactPerson;
         this.phone = phone;
+        this.iban = iban;
+        this.budget = budget;
         this.type = type;
         this.status = status;
     }
@@ -73,20 +46,30 @@ class Stakeholder {
     public String getName() { return name; }
     public String getContactPerson() { return contactPerson; }
     public String getPhone() { return phone; }
+    public String getIban() { return iban; }
+    public double getBudget() { return budget; }
     public StakeholderType getType() { return type; }
     public ContactStatus getStatus() { return status; }
     public void setStatus(ContactStatus status) { this.status = status; }
 
+    public String toCsvLine() {
+        return String.join(";", id, name, contactPerson, phone, iban != null ? iban : "NONE", String.valueOf(budget), type.name(), status.name());
+    }
+
+    public static Stakeholder fromCsvLine(String line) {
+        String[] parts = line.split(";");
+        return new Stakeholder(parts[0], parts[1], parts[2], parts[3], parts[4].equals("NONE") ? null : parts[4],
+                Double.parseDouble(parts[5]), StakeholderType.valueOf(parts[6]), ContactStatus.valueOf(parts[7]));
+    }
+
     @Override
     public String toString() {
-        return String.format("[%s] %-20s | Yetkili: %-15s | Tel: %-12s | Tip: %-10s | Durum: %s",
-                id, name, contactPerson, phone, type, status);
+        return String.format("[%s] %-18s | Yetkili: %-12s | Tel: %-11s | IBAN: %-26s | Bütçe: %-9.2f TL | Tip: %-9s | Durum: %s",
+                id, name, contactPerson, phone, (iban != null ? iban : "Yok"), budget, type, status);
     }
 }
 
-/**
- * Etkinlik kapsamında tamamlanması gereken iş birimlerini temsil eden model.
- */
+// 3. GÖREV MODELİ
 class Task {
     private String id;
     private String title;
@@ -102,6 +85,14 @@ class Task {
         this.assignedStakeholderId = assignedStakeholderId;
     }
 
+    public Task(String id, String title, TaskPriority priority, TaskStatus status, String assignedStakeholderId) {
+        this.id = id;
+        this.title = title;
+        this.priority = priority;
+        this.status = status;
+        this.assignedStakeholderId = assignedStakeholderId;
+    }
+
     public String getId() { return id; }
     public String getTitle() { return title; }
     public TaskPriority getPriority() { return priority; }
@@ -109,87 +100,136 @@ class Task {
     public String getAssignedStakeholderId() { return assignedStakeholderId; }
     public void setStatus(TaskStatus status) { this.status = status; }
 
+    public String toCsvLine() {
+        return String.join(";", id, title, priority.name(), status.name(), assignedStakeholderId != null ? assignedStakeholderId : "NONE");
+    }
+
+    public static Task fromCsvLine(String line) {
+        String[] parts = line.split(";");
+        return new Task(parts[0], parts[1], TaskPriority.valueOf(parts[2]), TaskStatus.valueOf(parts[3]),
+                parts[4].equals("NONE") ? null : parts[4]);
+    }
+
     @Override
     public String toString() {
         return String.format("[%s] %-25s | Öncelik: %-8s | Durum: %-12s | Paydaş ID: %s",
-                id, title, priority, status, assignedStakeholderId != null ? assignedStakeholderId : "Atanmadı");
+                id, title, priority, status, (assignedStakeholderId != null ? assignedStakeholderId : "Atanmadı"));
     }
 }
 
-// ==========================================
-// 3. YARDIMCI VE DOĞRULAMA KATMANI
-// ==========================================
-
-/**
- * Kullanıcı girişlerini doğrulamak için kullanılan yardımcı sınıf.
- */
+// 4. DOĞRULAMA YARDIMCISI
 class ValidationHelper {
-    // Türkiye telefon numarası formatı kontrolü (+905xx veya 05xx veya 5xx)
     private static final Pattern PHONE_PATTERN = Pattern.compile("^(\\+90|0)?[0-9]{10}$");
+    private static final Pattern IBAN_PATTERN = Pattern.compile("^TR[0-9]{24}$");
 
     public static boolean isValidPhone(String phone) {
         return phone != null && PHONE_PATTERN.matcher(phone.replaceAll("\\s+", "")).matches();
     }
+
+    public static boolean isValidIban(String iban) {
+        if (iban == null) return false;
+        String clean = iban.replaceAll("\\s+", "").toUpperCase();
+        return IBAN_PATTERN.matcher(clean).matches();
+    }
 }
 
-// ==========================================
-// 4. KONSOL UYGULAMA KATMANI (CLI)
-// ==========================================
+// 5. DOSYA YÖNETİMİ (PERSISTENCE LAYER)
+class DataManager {
+    private static final String STAKEHOLDER_FILE = "stakeholders.csv";
+    private static final String TASK_FILE = "tasks.csv";
 
+    public static void saveAll(List<Stakeholder> stakeholders, List<Task> tasks) {
+        try (PrintWriter sw = new PrintWriter(new FileWriter(STAKEHOLDER_FILE));
+             PrintWriter tw = new PrintWriter(new FileWriter(TASK_FILE))) {
+
+            for (Stakeholder s : stakeholders) sw.println(s.toCsvLine());
+            for (Task t : tasks) tw.println(t.toCsvLine());
+
+            System.out.println("-> Veriler dosyalara kaydedildi.");
+        } catch (IOException e) {
+            System.err.println("Kayıt hatası: " + e.getMessage());
+        }
+    }
+
+    public static void loadAll(List<Stakeholder> stakeholders, List<Task> tasks) {
+        File sf = new File(STAKEHOLDER_FILE);
+        File tf = new File(TASK_FILE);
+
+        if (sf.exists()) {
+            try (BufferedReader br = new BufferedReader(new FileReader(sf))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (!line.trim().isEmpty()) stakeholders.add(Stakeholder.fromCsvLine(line.trim()));
+                }
+            } catch (Exception e) {
+                System.err.println("Paydaş dosyası okunamadı: " + e.getMessage());
+            }
+        }
+
+        if (tf.exists()) {
+            try (BufferedReader br = new BufferedReader(new FileReader(tf))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (!line.trim().isEmpty()) tasks.add(Task.fromCsvLine(line.trim()));
+                }
+            } catch (Exception e) {
+                System.err.println("Görev dosyası okunamadı: " + e.getMessage());
+            }
+        }
+    }
+}
+
+// 6. ANA PROGRAM
 public class TubitakEMSApp {
     private static final List<Stakeholder> stakeholders = new ArrayList<>();
     private static final List<Task> tasks = new ArrayList<>();
     private static final Scanner scanner = new Scanner(System.in);
 
     public static void main(String[] args) {
-        loadMockData();
+        DataManager.loadAll(stakeholders, tasks);
+
+        // Dosyalar boşsa mock data yükle
+        if (stakeholders.isEmpty() && tasks.isEmpty()) {
+            loadMockData();
+        }
 
         while (true) {
-            System.out.println("\n=== TUBITAK EVENT MANAGEMENT SYSTEM (EMS) ===");
+            System.out.println("\n==========================================");
+            System.out.println("   TUBITAK EVENT MANAGEMENT SYSTEM (EMS)  ");
+            System.out.println("==========================================");
             System.out.println("1. Paydaşları Listele");
-            System.out.println("2. Yeni Paydaş Ekle");
+            System.out.println("2. Yeni Paydaş Ekle (Finans Bilgili)");
             System.out.println("3. Paydaş Durumu Güncelle");
             System.out.println("4. Görevleri Listele");
             System.out.println("5. Yeni Görev Ekle");
             System.out.println("6. Görev Durumu Güncelle");
             System.out.println("7. Önceliğe Göre Görev Filtrele");
-            System.out.println("0. Çıkış");
+            System.out.println("8. Genel İstatistik ve Rapor Özeti");
+            System.out.println("9. Verileri Kaydet");
+            System.out.println("0. Çıkış ve Kaydet");
             System.out.print("Seçiminiz: ");
 
             String input = scanner.nextLine().trim();
 
             switch (input) {
-                case "1":
-                    listStakeholders();
-                    break;
-                case "2":
-                    addStakeholder();
-                    break;
-                case "3":
-                    updateStakeholderStatus();
-                    break;
-                case "4":
-                    listTasks();
-                    break;
-                case "5":
-                    addTask();
-                    break;
-                case "6":
-                    updateTaskStatus();
-                    break;
-                case "7":
-                    filterTasksByPriority();
-                    break;
+                case "1": listStakeholders(); break;
+                case "2": addStakeholder(); break;
+                case "3": updateStakeholderStatus(); break;
+                case "4": listTasks(); break;
+                case "5": addTask(); break;
+                case "6": updateTaskStatus(); break;
+                case "7": filterTasksByPriority(); break;
+                case "8": generateAnalyticsReport(); break;
+                case "9": DataManager.saveAll(stakeholders, tasks); break;
                 case "0":
-                    System.out.println("Sistemden çıkılıyor...");
+                    DataManager.saveAll(stakeholders, tasks);
+                    System.out.println("Sistem kapatıldı.");
                     return;
                 default:
-                    System.out.println("Geçersiz seçim! Lütfen menüdeki rakamlardan birini girin.");
+                    System.out.println("Geçersiz seçim! Lütfen tekrar deneyin.");
             }
         }
     }
-
-    // --- PAYDAŞ İŞLEMLERİ ---
 
     private static void listStakeholders() {
         System.out.println("\n--- TÜM PAYDAŞLAR ---");
@@ -213,7 +253,29 @@ public class TubitakEMSApp {
             System.out.print("Telefon (Örn: 05xxxxxxxxx): ");
             phone = scanner.nextLine().trim();
             if (ValidationHelper.isValidPhone(phone)) break;
-            System.out.println("Hata: Geçersiz telefon formatı! Lütfen tekrar giriniz.");
+            System.out.println("Hata: Geçersiz telefon formatı!");
+        }
+
+        String iban;
+        while (true) {
+            System.out.print("TR IBAN No (TR ile başlayan 26 karakter, yoksa 0): ");
+            iban = scanner.nextLine().trim().toUpperCase().replaceAll("\\s+", "");
+            if (iban.equals("0")) {
+                iban = null;
+                break;
+            }
+            if (ValidationHelper.isValidIban(iban)) break;
+            System.out.println("Hata: Geçersiz IBAN formatı! (Örn: TR120006200000012345678901)");
+        }
+
+        double budget = 0;
+        while (true) {
+            System.out.print("Ayrılan Bütçe (TL): ");
+            try {
+                budget = Double.parseDouble(scanner.nextLine().trim());
+                if (budget >= 0) break;
+            } catch (NumberFormatException ignored) {}
+            System.out.println("Hata: Geçerli bir bütçe tutarı giriniz.");
         }
 
         System.out.println("Tür Seçin: " + Arrays.toString(StakeholderType.values()));
@@ -222,11 +284,10 @@ public class TubitakEMSApp {
         try {
             type = StakeholderType.valueOf(scanner.nextLine().trim().toUpperCase());
         } catch (IllegalArgumentException e) {
-            System.out.println("Geçersiz tür seçildi, varsayılan olarak VENUE atandı.");
             type = StakeholderType.VENUE;
         }
 
-        Stakeholder s = new Stakeholder(name, contactPerson, phone, type);
+        Stakeholder s = new Stakeholder(name, contactPerson, phone, iban, budget, type);
         stakeholders.add(s);
         System.out.println("Paydaş başarıyla eklendi! ID: " + s.getId());
     }
@@ -236,12 +297,9 @@ public class TubitakEMSApp {
         System.out.print("\nDurumu güncellenecek Paydaş ID: ");
         String id = scanner.nextLine().trim().toUpperCase();
 
-        Optional<Stakeholder> target = stakeholders.stream()
-                .filter(s -> s.getId().equals(id))
-                .findFirst();
-
+        Optional<Stakeholder> target = stakeholders.stream().filter(s -> s.getId().equals(id)).findFirst();
         if (target.isEmpty()) {
-            System.out.println("Hata: Belirtilen ID'ye sahip paydaş bulunamadı.");
+            System.out.println("Paydaş bulunamadı.");
             return;
         }
 
@@ -250,13 +308,11 @@ public class TubitakEMSApp {
         try {
             ContactStatus status = ContactStatus.valueOf(scanner.nextLine().trim().toUpperCase());
             target.get().setStatus(status);
-            System.out.println("Paydaş durumu başarıyla güncellendi.");
+            System.out.println("Durum güncellendi.");
         } catch (IllegalArgumentException e) {
             System.out.println("Hata: Geçersiz durum seçimi!");
         }
     }
-
-    // --- GÖREV İŞLEMLERİ ---
 
     private static void listTasks() {
         System.out.println("\n--- TÜM GÖREVLER ---");
@@ -272,32 +328,25 @@ public class TubitakEMSApp {
         System.out.print("Görev Başlığı: ");
         String title = scanner.nextLine().trim();
 
-        System.out.println("Öncelik Seçin: " + Arrays.toString(TaskPriority.values()));
-        System.out.print("Öncelik: ");
+        System.out.println("Öncelik: " + Arrays.toString(TaskPriority.values()));
+        System.out.print("Seçim: ");
         TaskPriority priority;
         try {
             priority = TaskPriority.valueOf(scanner.nextLine().trim().toUpperCase());
         } catch (IllegalArgumentException e) {
-            System.out.println("Geçersiz öncelik, varsayılan olarak MEDIUM atandı.");
             priority = TaskPriority.MEDIUM;
         }
 
         System.out.print("Atanacak Paydaş ID (Yoksa boş bırakın): ");
         String inputId = scanner.nextLine().trim().toUpperCase();
-
         String assignedId = null;
-        if (!inputId.isEmpty()) {
-            boolean exists = stakeholders.stream().anyMatch(s -> s.getId().equals(inputId));
-            if (exists) {
-                assignedId = inputId;
-            } else {
-                System.out.println("Uyarı: Belirtilen Paydaş ID bulunamadığı için görev paydaşsız oluşturuldu.");
-            }
+        if (!inputId.isEmpty() && stakeholders.stream().anyMatch(s -> s.getId().equals(inputId))) {
+            assignedId = inputId;
         }
 
         Task task = new Task(title, priority, assignedId);
-        tasks.add(task); // DÜZELTİLDİ: Görev listeye eklendi
-        System.out.println("Görev başarıyla eklendi! ID: " + task.getId());
+        tasks.add(task);
+        System.out.println("Görev eklendi! ID: " + task.getId());
     }
 
     private static void updateTaskStatus() {
@@ -305,12 +354,9 @@ public class TubitakEMSApp {
         System.out.print("\nDurumu güncellenecek Görev ID: ");
         String id = scanner.nextLine().trim().toUpperCase();
 
-        Optional<Task> target = tasks.stream()
-                .filter(t -> t.getId().equals(id))
-                .findFirst();
-
+        Optional<Task> target = tasks.stream().filter(t -> t.getId().equals(id)).findFirst();
         if (target.isEmpty()) {
-            System.out.println("Hata: Belirtilen ID'ye sahip görev bulunamadı.");
+            System.out.println("Görev bulunamadı.");
             return;
         }
 
@@ -319,7 +365,7 @@ public class TubitakEMSApp {
         try {
             TaskStatus status = TaskStatus.valueOf(scanner.nextLine().trim().toUpperCase());
             target.get().setStatus(status);
-            System.out.println("Görev durumu başarıyla güncellendi.");
+            System.out.println("Görev durumu güncellendi.");
         } catch (IllegalArgumentException e) {
             System.out.println("Hata: Geçersiz durum seçimi!");
         }
@@ -341,20 +387,35 @@ public class TubitakEMSApp {
                 filtered.forEach(System.out::println);
             }
         } catch (IllegalArgumentException e) {
-            System.out.println("Hata: Geçersiz öncelik türü!");
+            System.out.println("Geçersiz öncelik türü!");
         }
     }
 
-    // --- TEST VERİLERİ ---
+    private static void generateAnalyticsReport() {
+        System.out.println("\n==========================================");
+        System.out.println("          SİSTEM RAPORU & ANALİTİK        ");
+        System.out.println("==========================================");
+        System.out.println("Toplam Paydaş Sayısı : " + stakeholders.size());
+
+        double totalBudget = stakeholders.stream().mapToDouble(Stakeholder::getBudget).sum();
+        System.out.printf("Toplam Ayrılan Bütçe : %.2f TL\n", totalBudget);
+
+        long confirmedCount = stakeholders.stream().filter(s -> s.getStatus() == ContactStatus.CONFIRMED).count();
+        System.out.println("Onaylanan Paydaşlar  : " + confirmedCount);
+
+        System.out.println("------------------------------------------");
+        System.out.println("Toplam Görev Sayısı  : " + tasks.size());
+        long doneTasks = tasks.stream().filter(t -> t.getStatus() == TaskStatus.DONE).count();
+        long criticalTasks = tasks.stream().filter(t -> t.getPriority() == TaskPriority.CRITICAL).count();
+        System.out.println("Tamamlanan Görevler  : " + doneTasks);
+        System.out.println("Kritik Öncelikli Görevler: " + criticalTasks);
+        System.out.println("==========================================");
+    }
 
     private static void loadMockData() {
-        Stakeholder hotel = new Stakeholder("Grand Otel", "Ahmet Bey", "05551112233", StakeholderType.HOTEL);
-        Stakeholder venue = new Stakeholder("Ana Konferans Salonu", "Mehmet Bey", "05442223344", StakeholderType.VENUE);
-
-        stakeholders.add(hotel);
-        stakeholders.add(venue);
-
-        tasks.add(new Task("Konuşmacı Otel Rezervasyonu", TaskPriority.CRITICAL, hotel.getId()));
-        tasks.add(new Task("Ses Sistemi Kontrolü", TaskPriority.HIGH, venue.getId()));
+        stakeholders.add(new Stakeholder("Grand Otel", "Ahmet Bey", "05551112233", "TR120006200000012345678901", 45000.0, StakeholderType.HOTEL));
+        stakeholders.add(new Stakeholder("Ana Konferans Salonu", "Mehmet Bey", "05442223344", "TR340006200000098765432101", 30000.0, StakeholderType.VENUE));
+        tasks.add(new Task("Konuşmacı Otel Rezervasyonu", TaskPriority.CRITICAL, stakeholders.get(0).getId()));
+        tasks.add(new Task("Ses Sistemi Kontrolü", TaskPriority.HIGH, stakeholders.get(1).getId()));
     }
 }
