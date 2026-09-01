@@ -1,12 +1,13 @@
 import java.io.*;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-// 1. ÖZEL İSTİSNA SINIFLARI (CUSTOM EXCEPTIONS)
+// 1. ÖZEL İSTİSNA SINIFLARI
 class EntityNotFoundException extends Exception {
     public EntityNotFoundException(String message) { super(message); }
 }
@@ -18,10 +19,30 @@ class ValidationException extends Exception {
 // 2. ENUMLAR
 enum StakeholderType { HOTEL, SPEAKER, JURY, LOGISTICS, VENUE }
 enum ContactStatus { PENDING, CALLED, CONFIRMED, REJECTED }
-enum TaskPriority { LOW, MEDIUM, HIGH, CRITICAL }
+enum TaskPriority {
+    LOW(1), MEDIUM(2), HIGH(3), CRITICAL(4);
+    private final int weight;
+    TaskPriority(int weight) { this.weight = weight; }
+    public int getWeight() { return weight; }
+}
 enum TaskStatus { TODO, IN_PROGRESS, DONE }
 
-// 3. PAYDAŞ MODELİ
+// 3. LOGLAMA SERVİSİ (AUDIT LOGGER)
+class AuditLogger {
+    private static final String LOG_FILE = "activity_logs.txt";
+    private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    public static void log(String action) {
+        String logEntry = String.format("[%s] %s", LocalDateTime.now().format(FORMATTER), action);
+        try (PrintWriter pw = new PrintWriter(new FileWriter(LOG_FILE, true))) {
+            pw.println(logEntry);
+        } catch (IOException e) {
+            System.err.println("Log yazılamadı: " + e.getMessage());
+        }
+    }
+}
+
+// 4. PAYDAŞ MODELİ
 class Stakeholder {
     private String id;
     private String name;
@@ -81,7 +102,7 @@ class Stakeholder {
     }
 }
 
-// 4. GÖREV MODELİ (TARİH VE DEADLINE DESTEKLİ)
+// 5. GÖREV MODELİ
 class Task {
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private String id;
@@ -144,7 +165,35 @@ class Task {
     }
 }
 
-// 5. DOĞRULAMA YARDIMCISI
+// 6. GENERIC REPOSITORY PATTERN
+interface Repository<T> {
+    void add(T item);
+    List<T> getAll();
+    Optional<T> findById(String id);
+    void remove(T item);
+}
+
+class StakeholderRepository implements Repository<Stakeholder> {
+    private final List<Stakeholder> list = new ArrayList<>();
+    public void add(Stakeholder item) { list.add(item); }
+    public List<Stakeholder> getAll() { return list; }
+    public Optional<Stakeholder> findById(String id) {
+        return list.stream().filter(s -> s.getId().equalsIgnoreCase(id)).findFirst();
+    }
+    public void remove(Stakeholder item) { list.remove(item); }
+}
+
+class TaskRepository implements Repository<Task> {
+    private final List<Task> list = new ArrayList<>();
+    public void add(Task item) { list.add(item); }
+    public List<Task> getAll() { return list; }
+    public Optional<Task> findById(String id) {
+        return list.stream().filter(t -> t.getId().equalsIgnoreCase(id)).findFirst();
+    }
+    public void remove(Task item) { list.remove(item); }
+}
+
+// 7. DOĞRULAMA YARDIMCISI
 class ValidationHelper {
     private static final Pattern PHONE_PATTERN = Pattern.compile("^(\\+90|0)?[0-9]{10}$");
     private static final Pattern IBAN_PATTERN = Pattern.compile("^TR[0-9]{24}$");
@@ -162,7 +211,7 @@ class ValidationHelper {
     }
 }
 
-// 6. VERİ KALICILIĞI VE RAPORLAMA KATMANI
+// 8. VERİ KALICILIĞI VE RAPORLAMA KATMANI
 class DataManager {
     private static final String STAKEHOLDER_FILE = "stakeholders.csv";
     private static final String TASK_FILE = "tasks.csv";
@@ -176,12 +225,13 @@ class DataManager {
             for (Task t : tasks) tw.println(t.toCsvLine());
 
             System.out.println("-> Veriler dosyalara kaydedildi.");
+            AuditLogger.log("Tüm veriler kalıcı dosyalara (CSV) kaydedildi.");
         } catch (IOException e) {
             System.err.println("Kayıt hatası: " + e.getMessage());
         }
     }
 
-    public static void loadAll(List<Stakeholder> stakeholders, List<Task> tasks) {
+    public static void loadAll(StakeholderRepository sRepo, TaskRepository tRepo) {
         File sf = new File(STAKEHOLDER_FILE);
         File tf = new File(TASK_FILE);
 
@@ -189,7 +239,7 @@ class DataManager {
             try (BufferedReader br = new BufferedReader(new FileReader(sf))) {
                 String line;
                 while ((line = br.readLine()) != null) {
-                    if (!line.trim().isEmpty()) stakeholders.add(Stakeholder.fromCsvLine(line.trim()));
+                    if (!line.trim().isEmpty()) sRepo.add(Stakeholder.fromCsvLine(line.trim()));
                 }
             } catch (Exception e) {
                 System.err.println("Paydaş dosyası okunamadı: " + e.getMessage());
@@ -200,7 +250,7 @@ class DataManager {
             try (BufferedReader br = new BufferedReader(new FileReader(tf))) {
                 String line;
                 while ((line = br.readLine()) != null) {
-                    if (!line.trim().isEmpty()) tasks.add(Task.fromCsvLine(line.trim()));
+                    if (!line.trim().isEmpty()) tRepo.add(Task.fromCsvLine(line.trim()));
                 }
             } catch (Exception e) {
                 System.err.println("Görev dosyası okunamadı: " + e.getMessage());
@@ -228,24 +278,25 @@ class DataManager {
             writer.println("Geciken Görev Sayısı : " + overdueTasks);
             writer.println("==========================================");
 
-            System.out.println("-> Rapor başarıyla oluşturuldu: " + REPORT_FILE);
+            System.out.println("-> Rapor oluşturuldu: " + REPORT_FILE);
+            AuditLogger.log("Detaylı operasyon raporu dışa aktarıldı.");
         } catch (IOException e) {
             System.err.println("Rapor hatası: " + e.getMessage());
         }
     }
 }
 
-// 7. ANA UYGULAMA (CLI)
+// 9. ANA UYGULAMA (CLI)
 public class TubitakEMSApp {
-    private static final List<Stakeholder> stakeholders = new ArrayList<>();
-    private static final List<Task> tasks = new ArrayList<>();
+    private static final StakeholderRepository stakeholderRepo = new StakeholderRepository();
+    private static final TaskRepository taskRepo = new TaskRepository();
     private static final Scanner scanner = new Scanner(System.in);
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
     public static void main(String[] args) {
-        DataManager.loadAll(stakeholders, tasks);
+        DataManager.loadAll(stakeholderRepo, taskRepo);
 
-        if (stakeholders.isEmpty() && tasks.isEmpty()) {
+        if (stakeholderRepo.getAll().isEmpty() && taskRepo.getAll().isEmpty()) {
             loadMockData();
         }
 
@@ -258,12 +309,13 @@ public class TubitakEMSApp {
             System.out.println("3.  Paydaş Durumu Güncelle");
             System.out.println("4.  Paydaş Sil (Cascade Unassign)");
             System.out.println("5.  Görevleri Listele");
-            System.out.println("6.  Yeni Görev Ekle (Deadline Destekli)");
+            System.out.println("6.  Yeni Görev Ekle");
             System.out.println("7.  Görev Durumu Güncelle");
             System.out.println("8.  Geciken Görevleri Listele (Overdue)");
-            System.out.println("9.  Metne Göre Görev Ara");
-            System.out.println("10. Rapor ve İstatistik Çıkar");
-            System.out.println("11. Verileri Kaydet");
+            System.out.println("9.  Görevleri Öncelik ve Tarihe Göre Sırala");
+            System.out.println("10. Metne Göre Görev Ara");
+            System.out.println("11. Rapor Çıkar (.txt)");
+            System.out.println("12. Verileri Kaydet");
             System.out.println("0.  Çıkış ve Kaydet");
             System.out.print("Seçiminiz: ");
 
@@ -279,11 +331,12 @@ public class TubitakEMSApp {
                     case "6": addTask(); break;
                     case "7": updateTaskStatus(); break;
                     case "8": listOverdueTasks(); break;
-                    case "9": searchTasks(); break;
-                    case "10": DataManager.exportSummaryReport(stakeholders, tasks); break;
-                    case "11": DataManager.saveAll(stakeholders, tasks); break;
+                    case "9": listSortedTasks(); break;
+                    case "10": searchTasks(); break;
+                    case "11": DataManager.exportSummaryReport(stakeholderRepo.getAll(), taskRepo.getAll()); break;
+                    case "12": DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll()); break;
                     case "0":
-                        DataManager.saveAll(stakeholders, tasks);
+                        DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll());
                         System.out.println("Sistem kapatıldı.");
                         return;
                     default:
@@ -292,18 +345,19 @@ public class TubitakEMSApp {
             } catch (EntityNotFoundException | ValidationException e) {
                 System.out.println("[Hata]: " + e.getMessage());
             } catch (Exception e) {
-                System.out.println("[Sistem Hatası]: Beklenmeyen durum: " + e.getMessage());
+                System.out.println("[Sistem Hatası]: " + e.getMessage());
             }
         }
     }
 
     private static void listStakeholders() {
         System.out.println("\n--- TÜM PAYDAŞLAR ---");
-        if (stakeholders.isEmpty()) {
+        List<Stakeholder> list = stakeholderRepo.getAll();
+        if (list.isEmpty()) {
             System.out.println("Kayıtlı paydaş yok.");
             return;
         }
-        stakeholders.forEach(System.out::println);
+        list.forEach(System.out::println);
     }
 
     private static void addStakeholder() throws ValidationException {
@@ -314,7 +368,7 @@ public class TubitakEMSApp {
         System.out.print("İletişim Kişisi: ");
         String contactPerson = scanner.nextLine().trim();
 
-        System.out.print("Telefon (Örn: 05xxxxxxxxx): ");
+        System.out.print("Telefon: ");
         String phone = scanner.nextLine().trim();
         ValidationHelper.validatePhone(phone);
 
@@ -331,7 +385,8 @@ public class TubitakEMSApp {
         StakeholderType type = StakeholderType.valueOf(scanner.nextLine().trim().toUpperCase());
 
         Stakeholder s = new Stakeholder(name, contactPerson, phone, iban, budget, type);
-        stakeholders.add(s);
+        stakeholderRepo.add(s);
+        AuditLogger.log("Yeni paydaş eklendi: " + s.getName() + " [ID: " + s.getId() + "]");
         System.out.println("Paydaş eklendi! ID: " + s.getId());
     }
 
@@ -340,14 +395,14 @@ public class TubitakEMSApp {
         System.out.print("\nPaydaş ID: ");
         String id = scanner.nextLine().trim().toUpperCase();
 
-        Stakeholder target = stakeholders.stream()
-                .filter(s -> s.getId().equals(id))
-                .findFirst()
+        Stakeholder target = stakeholderRepo.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Paydaş bulunamadı: " + id));
 
         System.out.println("Yeni Durum: " + Arrays.toString(ContactStatus.values()));
         System.out.print("Seçim: ");
-        target.setStatus(ContactStatus.valueOf(scanner.nextLine().trim().toUpperCase()));
+        ContactStatus newStatus = ContactStatus.valueOf(scanner.nextLine().trim().toUpperCase());
+        target.setStatus(newStatus);
+        AuditLogger.log("Paydaş durumu güncellendi: " + target.getName() + " -> " + newStatus);
         System.out.println("Durum güncellendi.");
     }
 
@@ -356,26 +411,26 @@ public class TubitakEMSApp {
         System.out.print("\nSilinecek Paydaş ID: ");
         String id = scanner.nextLine().trim().toUpperCase();
 
-        Stakeholder target = stakeholders.stream()
-                .filter(s -> s.getId().equals(id))
-                .findFirst()
+        Stakeholder target = stakeholderRepo.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Paydaş bulunamadı: " + id));
 
-        stakeholders.remove(target);
-        tasks.stream()
+        stakeholderRepo.remove(target);
+        taskRepo.getAll().stream()
                 .filter(t -> id.equals(t.getAssignedStakeholderId()))
                 .forEach(t -> t.setAssignedStakeholderId(null));
 
+        AuditLogger.log("Paydaş silindi ve bağımsız görevler ayrıldı [ID: " + id + "]");
         System.out.println("Paydaş silindi ve görev bağları temizlendi.");
     }
 
     private static void listTasks() {
         System.out.println("\n--- TÜM GÖREVLER ---");
-        if (tasks.isEmpty()) {
+        List<Task> list = taskRepo.getAll();
+        if (list.isEmpty()) {
             System.out.println("Kayıtlı görev yok.");
             return;
         }
-        tasks.forEach(System.out::println);
+        list.forEach(System.out::println);
     }
 
     private static void addTask() {
@@ -394,19 +449,20 @@ public class TubitakEMSApp {
             try {
                 deadline = LocalDate.parse(dateInput, DATE_FORMAT);
             } catch (DateTimeParseException e) {
-                System.out.println("Geçersiz tarih! Tarihsiz kaydediliyor.");
+                System.out.println("Geçersiz tarih formatı!");
             }
         }
 
         System.out.print("Atanacak Paydaş ID (Yoksa boş bırakın): ");
         String inputId = scanner.nextLine().trim().toUpperCase();
         String assignedId = null;
-        if (!inputId.isEmpty() && stakeholders.stream().anyMatch(s -> s.getId().equals(inputId))) {
+        if (!inputId.isEmpty() && stakeholderRepo.findById(inputId).isPresent()) {
             assignedId = inputId;
         }
 
         Task task = new Task(title, priority, deadline, assignedId);
-        tasks.add(task);
+        taskRepo.add(task);
+        AuditLogger.log("Yeni görev eklendi: " + task.getTitle() + " [Öncelik: " + priority + "]");
         System.out.println("Görev eklendi! ID: " + task.getId());
     }
 
@@ -415,24 +471,38 @@ public class TubitakEMSApp {
         System.out.print("\nGörev ID: ");
         String id = scanner.nextLine().trim().toUpperCase();
 
-        Task target = tasks.stream()
-                .filter(t -> t.getId().equals(id))
-                .findFirst()
+        Task target = taskRepo.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Görev bulunamadı: " + id));
 
         System.out.println("Yeni Durum: " + Arrays.toString(TaskStatus.values()));
         System.out.print("Seçim: ");
-        target.setStatus(TaskStatus.valueOf(scanner.nextLine().trim().toUpperCase()));
+        TaskStatus newStatus = TaskStatus.valueOf(scanner.nextLine().trim().toUpperCase());
+        target.setStatus(newStatus);
+        AuditLogger.log("Görev durumu güncellendi: " + target.getTitle() + " -> " + newStatus);
         System.out.println("Görev durumu güncellendi.");
     }
 
     private static void listOverdueTasks() {
         System.out.println("\n--- GECİKEN GÖREVLER (OVERDUE) ---");
-        List<Task> overdue = tasks.stream().filter(Task::isOverdue).collect(Collectors.toList());
+        List<Task> overdue = taskRepo.getAll().stream().filter(Task::isOverdue).collect(Collectors.toList());
         if (overdue.isEmpty()) {
-            System.out.println("Harika! Geciken herhangi bir görev bulunmuyor.");
+            System.out.println("Geciken herhangi bir görev bulunmuyor.");
         } else {
             overdue.forEach(System.out::println);
+        }
+    }
+
+    private static void listSortedTasks() {
+        System.out.println("\n--- ÖNCELİK VE TARİHE GÖRE SIRALI GÖREVLER ---");
+        List<Task> sorted = taskRepo.getAll().stream()
+                .sorted(Comparator.comparing((Task t) -> t.getPriority().getWeight(), Comparator.reverseOrder())
+                        .thenComparing(t -> t.getDeadline() != null ? t.getDeadline() : LocalDate.MAX))
+                .collect(Collectors.toList());
+
+        if (sorted.isEmpty()) {
+            System.out.println("Kayıtlı görev bulunmuyor.");
+        } else {
+            sorted.forEach(System.out::println);
         }
     }
 
@@ -440,7 +510,7 @@ public class TubitakEMSApp {
         System.out.print("\nAranacak Kelime / Başlık: ");
         String keyword = scanner.nextLine().trim().toLowerCase();
 
-        List<Task> results = tasks.stream()
+        List<Task> results = taskRepo.getAll().stream()
                 .filter(t -> t.getTitle().toLowerCase().contains(keyword))
                 .collect(Collectors.toList());
 
@@ -453,8 +523,9 @@ public class TubitakEMSApp {
     }
 
     private static void loadMockData() {
-        stakeholders.add(new Stakeholder("Grand Otel", "Ahmet Bey", "05551112233", "TR120006200000012345678901", 45000.0, StakeholderType.HOTEL));
-        tasks.add(new Task("Konuşmacı Otel Rezervasyonu", TaskPriority.CRITICAL, LocalDate.now().minusDays(1), stakeholders.get(0).getId()));
-        tasks.add(new Task("Açılış Konuşması Metni", TaskPriority.HIGH, LocalDate.now().plusDays(3), null));
+        Stakeholder s1 = new Stakeholder("Grand Otel", "Ahmet Bey", "05551112233", "TR120006200000012345678901", 45000.0, StakeholderType.HOTEL);
+        stakeholderRepo.add(s1);
+        taskRepo.add(new Task("Konuşmacı Otel Rezervasyonu", TaskPriority.CRITICAL, LocalDate.now().minusDays(1), s1.getId()));
+        taskRepo.add(new Task("Açılış Konuşması Metni", TaskPriority.HIGH, LocalDate.now().plusDays(3), null));
     }
 }
