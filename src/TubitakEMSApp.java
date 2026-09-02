@@ -27,7 +27,7 @@ enum TaskPriority {
 }
 enum TaskStatus { TODO, IN_PROGRESS, DONE }
 
-// 3. LOGLAMA SERVİSİ (AUDIT LOGGER)
+// 3. LOGLAMA VE BİLDİRİM SERVİSLERİ
 class AuditLogger {
     private static final String LOG_FILE = "activity_logs.txt";
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -38,6 +38,15 @@ class AuditLogger {
             pw.println(logEntry);
         } catch (IOException e) {
             System.err.println("Log yazılamadı: " + e.getMessage());
+        }
+    }
+}
+
+class NotificationService {
+    public static void notifyCriticalTask(Task task) {
+        if (task.getPriority() == TaskPriority.CRITICAL) {
+            System.out.println("\n[BİLDİRİM - KRİTİK GÖREV]: '" + task.getTitle() + "' başlıklı kritik görev açıldı! Öncelikli takip gereklidir.");
+            AuditLogger.log("Kritik görev uyarısı tetiklendi: " + task.getTitle());
         }
     }
 }
@@ -165,7 +174,7 @@ class Task {
     }
 }
 
-// 6. GENERIC REPOSITORY PATTERN
+// 6. GENERIC REPOSITORY
 interface Repository<T> {
     void add(T item);
     List<T> getAll();
@@ -211,7 +220,7 @@ class ValidationHelper {
     }
 }
 
-// 8. VERİ KALICILIĞI VE RAPORLAMA KATMANI
+// 8. VERİ VE RAPORLAMA KATMANI
 class DataManager {
     private static final String STAKEHOLDER_FILE = "stakeholders.csv";
     private static final String TASK_FILE = "tasks.csv";
@@ -224,8 +233,8 @@ class DataManager {
             for (Stakeholder s : stakeholders) sw.println(s.toCsvLine());
             for (Task t : tasks) tw.println(t.toCsvLine());
 
-            System.out.println("-> Veriler dosyalara kaydedildi.");
-            AuditLogger.log("Tüm veriler kalıcı dosyalara (CSV) kaydedildi.");
+            System.out.println("-> Veriler kaydedildi.");
+            AuditLogger.log("Veriler dosyalara kaydedildi.");
         } catch (IOException e) {
             System.err.println("Kayıt hatası: " + e.getMessage());
         }
@@ -278,8 +287,8 @@ class DataManager {
             writer.println("Geciken Görev Sayısı : " + overdueTasks);
             writer.println("==========================================");
 
-            System.out.println("-> Rapor oluşturuldu: " + REPORT_FILE);
-            AuditLogger.log("Detaylı operasyon raporu dışa aktarıldı.");
+            System.out.println("-> Rapor başarıyla oluşturuldu: " + REPORT_FILE);
+            AuditLogger.log("Operasyon raporu oluşturuldu.");
         } catch (IOException e) {
             System.err.println("Rapor hatası: " + e.getMessage());
         }
@@ -313,9 +322,10 @@ public class TubitakEMSApp {
             System.out.println("7.  Görev Durumu Güncelle");
             System.out.println("8.  Geciken Görevleri Listele (Overdue)");
             System.out.println("9.  Görevleri Öncelik ve Tarihe Göre Sırala");
-            System.out.println("10. Metne Göre Görev Ara");
-            System.out.println("11. Rapor Çıkar (.txt)");
-            System.out.println("12. Verileri Kaydet");
+            System.out.println("10. Kategori Bazlı Bütçe Dağılımını İncele");
+            System.out.println("11. Metne Göre Görev Ara");
+            System.out.println("12. Rapor Çıkar (.txt)");
+            System.out.println("13. Verileri Kaydet");
             System.out.println("0.  Çıkış ve Kaydet");
             System.out.print("Seçiminiz: ");
 
@@ -332,9 +342,10 @@ public class TubitakEMSApp {
                     case "7": updateTaskStatus(); break;
                     case "8": listOverdueTasks(); break;
                     case "9": listSortedTasks(); break;
-                    case "10": searchTasks(); break;
-                    case "11": DataManager.exportSummaryReport(stakeholderRepo.getAll(), taskRepo.getAll()); break;
-                    case "12": DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll()); break;
+                    case "10": showBudgetBreakdownByCategory(); break;
+                    case "11": searchTasks(); break;
+                    case "12": DataManager.exportSummaryReport(stakeholderRepo.getAll(), taskRepo.getAll()); break;
+                    case "13": DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll()); break;
                     case "0":
                         DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll());
                         System.out.println("Sistem kapatıldı.");
@@ -419,7 +430,7 @@ public class TubitakEMSApp {
                 .filter(t -> id.equals(t.getAssignedStakeholderId()))
                 .forEach(t -> t.setAssignedStakeholderId(null));
 
-        AuditLogger.log("Paydaş silindi ve bağımsız görevler ayrıldı [ID: " + id + "]");
+        AuditLogger.log("Paydaş silindi [ID: " + id + "]");
         System.out.println("Paydaş silindi ve görev bağları temizlendi.");
     }
 
@@ -462,6 +473,7 @@ public class TubitakEMSApp {
 
         Task task = new Task(title, priority, deadline, assignedId);
         taskRepo.add(task);
+        NotificationService.notifyCriticalTask(task);
         AuditLogger.log("Yeni görev eklendi: " + task.getTitle() + " [Öncelik: " + priority + "]");
         System.out.println("Görev eklendi! ID: " + task.getId());
     }
@@ -506,6 +518,28 @@ public class TubitakEMSApp {
         }
     }
 
+    private static void showBudgetBreakdownByCategory() {
+        System.out.println("\n==========================================");
+        System.out.println("     KATEGORİ BAZLI BÜTÇE DAĞILIMI        ");
+        System.out.println("==========================================");
+
+        Map<StakeholderType, Double> breakdown = stakeholderRepo.getAll().stream()
+                .collect(Collectors.groupingBy(
+                        Stakeholder::getType,
+                        Collectors.summingDouble(Stakeholder::getBudget)
+                ));
+
+        if (breakdown.isEmpty()) {
+            System.out.println("Kayıtlı veri bulunmuyor.");
+            return;
+        }
+
+        breakdown.forEach((type, sum) ->
+                System.out.printf("Kategori: %-12s | Toplam Bütçe: %10.2f TL\n", type, sum)
+        );
+        System.out.println("==========================================");
+    }
+
     private static void searchTasks() {
         System.out.print("\nAranacak Kelime / Başlık: ");
         String keyword = scanner.nextLine().trim().toLowerCase();
@@ -524,8 +558,10 @@ public class TubitakEMSApp {
 
     private static void loadMockData() {
         Stakeholder s1 = new Stakeholder("Grand Otel", "Ahmet Bey", "05551112233", "TR120006200000012345678901", 45000.0, StakeholderType.HOTEL);
+        Stakeholder s2 = new Stakeholder("Lojistik A.Ş.", "Can Bey", "05333334455", "TR560006200000011223344556", 18500.0, StakeholderType.LOGISTICS);
         stakeholderRepo.add(s1);
+        stakeholderRepo.add(s2);
         taskRepo.add(new Task("Konuşmacı Otel Rezervasyonu", TaskPriority.CRITICAL, LocalDate.now().minusDays(1), s1.getId()));
-        taskRepo.add(new Task("Açılış Konuşması Metni", TaskPriority.HIGH, LocalDate.now().plusDays(3), null));
+        taskRepo.add(new Task("Transfer Araçları Koordinasyonu", TaskPriority.HIGH, LocalDate.now().plusDays(2), s2.getId()));
     }
 }
