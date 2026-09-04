@@ -30,7 +30,29 @@ enum TaskPriority {
 }
 enum TaskStatus { TODO, IN_PROGRESS, DONE }
 
-// 3. ASENKRON LOGLAMA VE BİLDİRİM SERVİSİ
+// 3. OBSERVER / EVENT PATTERN
+interface TaskEventListener {
+    void onTaskCreated(Task task);
+    void onTaskStatusChanged(Task task, TaskStatus oldStatus, TaskStatus newStatus);
+}
+
+class SystemNotificationListener implements TaskEventListener {
+    @Override
+    public void onTaskCreated(Task task) {
+        if (task.getPriority() == TaskPriority.CRITICAL) {
+            System.out.println("\n[EVENT ALERT]: Yüksek öncelikli kritik görev oluşturuldu: " + task.getTitle());
+        }
+    }
+
+    @Override
+    public void onTaskStatusChanged(Task task, TaskStatus oldStatus, TaskStatus newStatus) {
+        if (newStatus == TaskStatus.DONE) {
+            System.out.println("\n[EVENT SUCCESS]: Görev başarıyla tamamlandı: " + task.getTitle());
+        }
+    }
+}
+
+// 4. ASENKRON LOGLAMA
 class AsyncNotificationService {
     private static final ExecutorService executor = Executors.newFixedThreadPool(2);
     private static final String LOG_FILE = "activity_logs.txt";
@@ -48,21 +70,12 @@ class AsyncNotificationService {
         }, executor);
     }
 
-    public static void notifyCriticalTaskAsync(Task task) {
-        if (task.getPriority() == TaskPriority.CRITICAL) {
-            CompletableFuture.runAsync(() -> {
-                System.out.println("\n[ASENKRON ALARM]: '" + task.getTitle() + "' başlıklı kritik görev kuyruğa alındı!");
-                logAsync("Kritik görev arka plan iş parçacığında tetiklendi: " + task.getTitle());
-            }, executor);
-        }
-    }
-
     public static void shutdown() {
         executor.shutdown();
     }
 }
 
-// 4. PAYDAŞ MODELİ
+// 5. MODELLER
 class Stakeholder {
     private String id;
     private String name;
@@ -122,7 +135,6 @@ class Stakeholder {
     }
 }
 
-// 5. GÖREV MODELİ
 class Task {
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private String id;
@@ -185,7 +197,7 @@ class Task {
     }
 }
 
-// 6. GENERIC REPOSITORY
+// 6. GENERIC REPOSITORIES
 interface Repository<T> {
     void add(T item);
     List<T> getAll();
@@ -213,7 +225,7 @@ class TaskRepository implements Repository<Task> {
     public void remove(Task item) { list.remove(item); }
 }
 
-// 7. DOĞRULAMA YARDIMCISI
+// 7. DOĞRULAMA VE İNCELEME KATMANI
 class ValidationHelper {
     private static final Pattern PHONE_PATTERN = Pattern.compile("^(\\+90|0)?[0-9]{10}$");
     private static final Pattern IBAN_PATTERN = Pattern.compile("^TR[0-9]{24}$");
@@ -231,44 +243,22 @@ class ValidationHelper {
     }
 }
 
-// 8. YEDEKLEME VE VERİ KATMANI
+// 8. VERİ VE KALICILIK KATMANI
 class DataManager {
     private static final String STAKEHOLDER_FILE = "stakeholders.csv";
     private static final String TASK_FILE = "tasks.csv";
-    private static final String BACKUP_FILE = "system_backup.json";
 
-    public static void saveAll(List<Stakeholder> stakeholders, List<Task> tasks) {
+    public static synchronized void saveAll(List<Stakeholder> stakeholders, List<Task> tasks) {
         try (PrintWriter sw = new PrintWriter(new FileWriter(STAKEHOLDER_FILE));
              PrintWriter tw = new PrintWriter(new FileWriter(TASK_FILE))) {
 
             for (Stakeholder s : stakeholders) sw.println(s.toCsvLine());
             for (Task t : tasks) tw.println(t.toCsvLine());
 
-            System.out.println("-> Veriler dosyalara kaydedildi.");
-            AsyncNotificationService.logAsync("Veriler dosyalara kaydedildi.");
+            System.out.println("-> Veriler güvenle kaydedildi.");
+            AsyncNotificationService.logAsync("Sistem verileri dosyalara kaydedildi.");
         } catch (IOException e) {
             System.err.println("Kayıt hatası: " + e.getMessage());
-        }
-    }
-
-    public static void exportBackup(List<Stakeholder> stakeholders, List<Task> tasks) {
-        try (PrintWriter pw = new PrintWriter(new FileWriter(BACKUP_FILE))) {
-            pw.println("{");
-            pw.println("  \"exportDate\": \"" + LocalDate.now() + "\",");
-            pw.println("  \"stakeholderCount\": " + stakeholders.size() + ",");
-            pw.println("  \"taskCount\": " + tasks.size() + ",");
-            pw.println("  \"stakeholders\": [");
-            for (int i = 0; i < stakeholders.size(); i++) {
-                Stakeholder s = stakeholders.get(i);
-                pw.printf("    {\"id\": \"%s\", \"name\": \"%s\", \"budget\": %.2f}%s\n",
-                        s.getId(), s.getName(), s.getBudget(), (i < stakeholders.size() - 1 ? "," : ""));
-            }
-            pw.println("  ]");
-            pw.println("}");
-            System.out.println("-> Sistem yedeği oluşturuldu: " + BACKUP_FILE);
-            AsyncNotificationService.logAsync("Sistem yedeği JSON formatında dışa aktarıldı.");
-        } catch (IOException e) {
-            System.err.println("Yedekleme hatası: " + e.getMessage());
         }
     }
 
@@ -300,19 +290,28 @@ class DataManager {
     }
 }
 
-// 9. ANA UYGULAMA (CLI)
+// 9. ANA PROGRAM
 public class TubitakEMSApp {
     private static final StakeholderRepository stakeholderRepo = new StakeholderRepository();
     private static final TaskRepository taskRepo = new TaskRepository();
+    private static final List<TaskEventListener> listeners = new ArrayList<>();
     private static final Scanner scanner = new Scanner(System.in);
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
     public static void main(String[] args) {
+        listeners.add(new SystemNotificationListener());
         DataManager.loadAll(stakeholderRepo, taskRepo);
 
         if (stakeholderRepo.getAll().isEmpty() && taskRepo.getAll().isEmpty()) {
             loadMockData();
         }
+
+        // JVM Kapanış Kancası (Graceful Shutdown Hook)
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            System.out.println("\n[SİSTEM KAPANIYOR]: Güvenli kapatma devrede...");
+            DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll());
+            AsyncNotificationService.shutdown();
+        }));
 
         while (true) {
             System.out.println("\n==========================================");
@@ -323,14 +322,13 @@ public class TubitakEMSApp {
             System.out.println("3.  Paydaş Durumu Güncelle");
             System.out.println("4.  Paydaş Sil (Cascade Unassign)");
             System.out.println("5.  Görevleri Listele");
-            System.out.println("6.  Yeni Görev Ekle (Asenkron Uyarı)");
+            System.out.println("6.  Yeni Görev Ekle (Observer Uyarılı)");
             System.out.println("7.  Görev Durumu Güncelle");
             System.out.println("8.  Geciken Görevleri Listele (Overdue)");
             System.out.println("9.  Görevleri Öncelik ve Tarihe Göre Sırala");
-            System.out.println("10. Paydaş Bazlı İlerleme / Performans Raporu");
-            System.out.println("11. Yapılandırılmış Sistem Yedeği Al (.json)");
-            System.out.println("12. Verileri Kaydet");
-            System.out.println("0.  Çıkış ve Kaydet");
+            System.out.println("10. Sistem Bütünlüğü & Teşhis Kontrolü (Healthcheck)");
+            System.out.println("11. Manuel Kaydet");
+            System.out.println("0.  Çıkış");
             System.out.print("Seçiminiz: ");
 
             String input = scanner.nextLine().trim();
@@ -346,13 +344,10 @@ public class TubitakEMSApp {
                     case "7": updateTaskStatus(); break;
                     case "8": listOverdueTasks(); break;
                     case "9": listSortedTasks(); break;
-                    case "10": showStakeholderPerformanceReport(); break;
-                    case "11": DataManager.exportBackup(stakeholderRepo.getAll(), taskRepo.getAll()); break;
-                    case "12": DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll()); break;
+                    case "10": runSystemIntegrityCheck(); break;
+                    case "11": DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll()); break;
                     case "0":
-                        DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll());
-                        AsyncNotificationService.shutdown();
-                        System.out.println("Sistem kapatıldı.");
+                        System.out.println("Sistemden çıkılıyor...");
                         return;
                     default:
                         System.out.println("Geçersiz seçim!");
@@ -435,7 +430,7 @@ public class TubitakEMSApp {
                 .forEach(t -> t.setAssignedStakeholderId(null));
 
         AsyncNotificationService.logAsync("Paydaş silindi [ID: " + id + "]");
-        System.out.println("Paydaş silindi ve görev bağları temizlendi.");
+        System.out.println("Paydaş silindi ve ilişkili görev bağları temizlendi.");
     }
 
     private static void listTasks() {
@@ -477,8 +472,10 @@ public class TubitakEMSApp {
 
         Task task = new Task(title, priority, deadline, assignedId);
         taskRepo.add(task);
-        AsyncNotificationService.notifyCriticalTaskAsync(task);
-        AsyncNotificationService.logAsync("Yeni görev eklendi: " + task.getTitle());
+
+        // Observer Bildirimi
+        listeners.forEach(l -> l.onTaskCreated(task));
+        AsyncNotificationService.logAsync("Görev oluşturuldu: " + task.getTitle());
         System.out.println("Görev eklendi! ID: " + task.getId());
     }
 
@@ -493,8 +490,12 @@ public class TubitakEMSApp {
         System.out.println("Yeni Durum: " + Arrays.toString(TaskStatus.values()));
         System.out.print("Seçim: ");
         TaskStatus newStatus = TaskStatus.valueOf(scanner.nextLine().trim().toUpperCase());
+        TaskStatus oldStatus = target.getStatus();
         target.setStatus(newStatus);
-        AsyncNotificationService.logAsync("Görev durumu güncellendi: " + target.getTitle() + " -> " + newStatus);
+
+        // Observer Bildirimi
+        listeners.forEach(l -> l.onTaskStatusChanged(target, oldStatus, newStatus));
+        AsyncNotificationService.logAsync("Görev durumu değişti: " + target.getTitle() + " (" + oldStatus + " -> " + newStatus + ")");
         System.out.println("Görev durumu güncellendi.");
     }
 
@@ -522,32 +523,36 @@ public class TubitakEMSApp {
         }
     }
 
-    private static void showStakeholderPerformanceReport() {
+    private static void runSystemIntegrityCheck() {
         System.out.println("\n==========================================");
-        System.out.println("   PAYDAŞ BAZLI GÖREV & PERFORMANS RAPORU ");
+        System.out.println("      SİSTEM BÜTÜNLÜK VE TEŞHİS RAPORU    ");
         System.out.println("==========================================");
 
-        for (Stakeholder s : stakeholderRepo.getAll()) {
-            List<Task> assigned = taskRepo.getAll().stream()
-                    .filter(t -> s.getId().equals(t.getAssignedStakeholderId()))
-                    .collect(Collectors.toList());
+        List<Task> unassignedCritical = taskRepo.getAll().stream()
+                .filter(t -> t.getPriority() == TaskPriority.CRITICAL && t.getAssignedStakeholderId() == null)
+                .collect(Collectors.toList());
 
-            long total = assigned.size();
-            long completed = assigned.stream().filter(t -> t.getStatus() == TaskStatus.DONE).count();
-            double rate = total > 0 ? ((double) completed / total) * 100.0 : 0.0;
+        List<Stakeholder> missingIban = stakeholderRepo.getAll().stream()
+                .filter(s -> s.getIban() == null)
+                .collect(Collectors.toList());
 
-            System.out.printf("[%s] %-18s | Toplam Görev: %-2d | Tamamlanan: %-2d | Başarı: %%%.1f\n",
-                    s.getId(), s.getName(), total, completed, rate);
-        }
+        System.out.println("1. Sahipsiz Kritik Görevler Sayısı: " + unassignedCritical.size());
+        unassignedCritical.forEach(t -> System.out.println("   - [UYARI] " + t.getTitle() + " (ID: " + t.getId() + ")"));
+
+        System.out.println("\n2. IBAN Bilgisi Eksik Paydaş Sayısı: " + missingIban.size());
+        missingIban.forEach(s -> System.out.println("   - [EKSİK] " + s.getName() + " (ID: " + s.getId() + ")"));
+
+        System.out.println("\nDurum Değerlendirmesi: " +
+                (unassignedCritical.isEmpty() && missingIban.isEmpty() ? "Sistem verileri tutarlı ve eksiksiz." : "İlgili kayıtların tamamlanması önerilir."));
         System.out.println("==========================================");
     }
 
     private static void loadMockData() {
         Stakeholder s1 = new Stakeholder("Grand Otel", "Ahmet Bey", "05551112233", "TR120006200000012345678901", 45000.0, StakeholderType.HOTEL);
-        Stakeholder s2 = new Stakeholder("Lojistik A.Ş.", "Can Bey", "05333334455", "TR560006200000011223344556", 18500.0, StakeholderType.LOGISTICS);
+        Stakeholder s2 = new Stakeholder("Lojistik A.Ş.", "Can Bey", "05333334455", null, 18500.0, StakeholderType.LOGISTICS);
         stakeholderRepo.add(s1);
         stakeholderRepo.add(s2);
         taskRepo.add(new Task("Konuşmacı Otel Rezervasyonu", TaskPriority.CRITICAL, LocalDate.now().minusDays(1), s1.getId()));
-        taskRepo.add(new Task("Transfer Araçları Koordinasyonu", TaskPriority.HIGH, LocalDate.now().plusDays(2), s2.getId()));
+        taskRepo.add(new Task("VIP Ulaşım Protokolü", TaskPriority.CRITICAL, LocalDate.now().plusDays(2), null));
     }
 }
