@@ -36,16 +36,36 @@ enum TaskPriority {
 }
 enum TaskStatus { TODO, IN_PROGRESS, DONE }
 
-// 3. ÖN BELLEK KATMANI (IN-MEMORY CACHE)
+// 3. STRATEGY PATTERN (MALİYET VE İNDİRİM HESAPLAMA)
+interface CostStrategy {
+    double applyDiscount(double baseCost);
+    String getStrategyName();
+}
+
+class StandardCostStrategy implements CostStrategy {
+    public double applyDiscount(double baseCost) { return baseCost; }
+    public String getStrategyName() { return "Standart Fiyatlandırma"; }
+}
+
+class InstitutionalPartnerStrategy implements CostStrategy {
+    public double applyDiscount(double baseCost) { return baseCost * 0.85; } // %15 Kurumsal/TÜBİTAK indirimi
+    public String getStrategyName() { return "Kurumsal Partner İndirimi (%15)"; }
+}
+
+class UrgentProcurementStrategy implements CostStrategy {
+    public double applyDiscount(double baseCost) { return baseCost * 1.10; } // %10 Acil tedarik prim maliyeti
+    public String getStrategyName() { return "Acil Tedarik Primi (+%10)"; }
+}
+
+// 4. ÖN BELLEK KATMANI (IN-MEMORY CACHE)
 class CacheManager {
     private static final Map<String, Object> cache = new HashMap<>();
-
     public static void put(String key, Object value) { cache.put(key, value); }
     public static Object get(String key) { return cache.get(key); }
     public static void clear() { cache.clear(); }
 }
 
-// 4. OBSERVER DESENİ
+// 5. OBSERVER PATTERN
 interface TaskEventListener {
     void onTaskCreated(Task task);
     void onTaskStatusChanged(Task task, TaskStatus oldStatus, TaskStatus newStatus);
@@ -55,19 +75,19 @@ class SystemNotificationListener implements TaskEventListener {
     @Override
     public void onTaskCreated(Task task) {
         if (task.getPriority() == TaskPriority.CRITICAL) {
-            System.out.println("\n[EVENT ALERT]: Yüksek öncelikli kritik görev: " + task.getTitle());
+            System.out.println("\n[EVENT ALERT]: Kritik görev oluşturuldu: " + task.getTitle());
         }
     }
 
     @Override
     public void onTaskStatusChanged(Task task, TaskStatus oldStatus, TaskStatus newStatus) {
         if (newStatus == TaskStatus.DONE) {
-            System.out.println("\n[EVENT SUCCESS]: Görev başarıyla tamamlandı: " + task.getTitle());
+            System.out.println("\n[EVENT SUCCESS]: Görev tamamlandı: " + task.getTitle());
         }
     }
 }
 
-// 5. ASENKRON LOGLAMA
+// 6. ASENKRON LOGLAMA
 class AsyncNotificationService {
     private static final ExecutorService executor = Executors.newFixedThreadPool(2);
     private static final String LOG_FILE = "activity_logs.txt";
@@ -83,34 +103,10 @@ class AsyncNotificationService {
         }, executor);
     }
 
-    public static void shutdown() {
-        executor.shutdown();
-    }
+    public static void shutdown() { executor.shutdown(); }
 }
 
-// 6. DTO
-class StakeholderDTO {
-    private final String id;
-    private final String name;
-    private final String email;
-    private final String type;
-    private final double budget;
-
-    public StakeholderDTO(Stakeholder s) {
-        this.id = s.getId();
-        this.name = s.getName();
-        this.email = s.getEmail();
-        this.type = s.getType().name();
-        this.budget = s.getBudget();
-    }
-
-    @Override
-    public String toString() {
-        return String.format("[DTO] ID: %s | %-16s | %-20s | %-10s | %.2f TL", id, name, email, type, budget);
-    }
-}
-
-// 7. MODELLER (BUILDER DESTEKLİ)
+// 7. MODELLER
 class Stakeholder {
     private String id;
     private String name;
@@ -275,7 +271,7 @@ class Task {
     }
 }
 
-// 8. REPOSITORY KATMANI
+// 8. REPOSITORY
 interface Repository<T> {
     void add(T item);
     List<T> getAll();
@@ -374,7 +370,7 @@ class DataManager {
     }
 }
 
-// 11. ANA UYGULAMA (YENİLENMİŞ TEMİZ MENÜ MİMARİSİ)
+// 11. ANA UYGULAMA (CLI)
 public class TubitakEMSApp {
     private static final StakeholderRepository stakeholderRepo = new StakeholderRepository();
     private static final TaskRepository taskRepo = new TaskRepository();
@@ -425,12 +421,14 @@ public class TubitakEMSApp {
         System.out.println("2.  Yeni Paydaş Ekle");
         System.out.println("3.  Paydaş Durumu Güncelle");
         System.out.println("4.  Görevleri Listele");
-        System.out.println("5.  Yeni Görev Ekle (Builder Pattern)");
+        System.out.println("5.  Yeni Görev Ekle (Builder)");
         System.out.println("6.  Görev Durumu Güncelle");
-        System.out.println("7.  Ön Bellekli Hızlı Finans Özeti (Cache)");
+        System.out.println("7.  Ön Bellekli Bütçe Özeti (Cache)");
         System.out.println("8.  Operasyonel Risk ve Darboğaz Analizi");
-        System.out.println("9.  Rol Değiştir (ADMIN / OPERATOR)");
-        System.out.println("10. Verileri Manuel Kaydet");
+        System.out.println("9.  Maliyet Hesaplama Stratejileri (Strategy Pattern)");
+        System.out.println("10. Sistem Telemetri & Sağlık Dashboard'u");
+        System.out.println("11. Rol Değiştir (ADMIN / OPERATOR)");
+        System.out.println("12. Manuel Kaydet");
         System.out.println("0.  Çıkış");
         System.out.print("Seçiminiz: ");
     }
@@ -444,8 +442,10 @@ public class TubitakEMSApp {
         else if (choice.equals("6")) updateTaskStatus();
         else if (choice.equals("7")) showCachedFinancialSummary();
         else if (choice.equals("8")) runRiskAnalysis();
-        else if (choice.equals("9")) switchUserRole();
-        else if (choice.equals("10")) DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll());
+        else if (choice.equals("9")) calculateWithStrategies();
+        else if (choice.equals("10")) showSystemHealthDashboard();
+        else if (choice.equals("11")) switchUserRole();
+        else if (choice.equals("12")) DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll());
         else if (choice.equals("0")) return false;
         else System.out.println("Geçersiz seçim!");
         return true;
@@ -453,7 +453,7 @@ public class TubitakEMSApp {
 
     private static void switchUserRole() {
         currentRole = (currentRole == Role.ADMIN) ? Role.OPERATOR : Role.ADMIN;
-        System.out.println("Aktif rol güncellendi: " + currentRole);
+        System.out.println("Aktif rol: " + currentRole);
         AsyncNotificationService.logAsync("Rol değiştirildi: " + currentRole);
     }
 
@@ -498,7 +498,7 @@ public class TubitakEMSApp {
 
         Stakeholder s = new Stakeholder(name, contactPerson, phone, email, iban, budget, type);
         stakeholderRepo.add(s);
-        AsyncNotificationService.logAsync("Yeni paydaş eklendi: " + s.getName() + " [ID: " + s.getId() + "]");
+        AsyncNotificationService.logAsync("Yeni paydaş: " + s.getName() + " [ID: " + s.getId() + "]");
         System.out.println("Paydaş eklendi! ID: " + s.getId());
     }
 
@@ -515,7 +515,7 @@ public class TubitakEMSApp {
         ContactStatus newStatus = ContactStatus.valueOf(scanner.nextLine().trim().toUpperCase());
         target.setStatus(newStatus);
         CacheManager.clear();
-        AsyncNotificationService.logAsync("Paydaş durumu güncellendi: " + target.getName() + " -> " + newStatus);
+        AsyncNotificationService.logAsync("Paydaş durumu: " + target.getName() + " -> " + newStatus);
         System.out.println("Durum güncellendi.");
     }
 
@@ -538,7 +538,7 @@ public class TubitakEMSApp {
         System.out.print("Seçim: ");
         TaskPriority priority = TaskPriority.valueOf(scanner.nextLine().trim().toUpperCase());
 
-        System.out.print("Tahmini Maliyet (TL): ");
+        System.out.print("Maliyet (TL): ");
         double cost = Double.parseDouble(scanner.nextLine().trim());
 
         System.out.print("Son Tarih (YYYY-AA-GG, yoksa boş): ");
@@ -566,7 +566,7 @@ public class TubitakEMSApp {
 
         taskRepo.add(task);
         listeners.forEach(l -> l.onTaskCreated(task));
-        AsyncNotificationService.logAsync("Builder ile görev oluşturuldu: " + task.getTitle());
+        AsyncNotificationService.logAsync("Görev eklendi: " + task.getTitle());
         System.out.println("Görev eklendi! ID: " + task.getId());
     }
 
@@ -633,6 +633,48 @@ public class TubitakEMSApp {
                         s.getName(), s.getBudget(), totalCost, (totalCost / s.getBudget()) * 100);
             }
         }
+        System.out.println("==========================================");
+    }
+
+    private static void calculateWithStrategies() {
+        System.out.println("\n==========================================");
+        System.out.println("   STRATEGY PATTERN: MALİYET SİMÜLASYONU  ");
+        System.out.println("==========================================");
+
+        double totalBaseCost = taskRepo.getAll().stream().mapToDouble(Task::getEstimatedCost).sum();
+        System.out.printf("Toplam Ham Görev Maliyeti: %.2f TL\n\n", totalBaseCost);
+
+        List<CostStrategy> strategies = Arrays.asList(
+                new StandardCostStrategy(),
+                new InstitutionalPartnerStrategy(),
+                new UrgentProcurementStrategy()
+        );
+
+        for (CostStrategy strat : strategies) {
+            double simulated = strat.applyDiscount(totalBaseCost);
+            System.out.printf("Strateji: %-32s -> Hesaplanan Tutar: %10.2f TL\n", strat.getStrategyName(), simulated);
+        }
+        System.out.println("==========================================");
+    }
+
+    private static void showSystemHealthDashboard() {
+        Runtime runtime = Runtime.getRuntime();
+        long totalMem = runtime.totalMemory() / (1024 * 1024);
+        long freeMem = runtime.freeMemory() / (1024 * 1024);
+        long usedMem = totalMem - freeMem;
+
+        System.out.println("\n==========================================");
+        System.out.println("     SİSTEM SAĞLIK VE TELEMETRİ DASHBOARD ");
+        System.out.println("==========================================");
+        System.out.printf("JVM Bellek Kullanımı   : %d MB / %d MB (Serbest: %d MB)\n", usedMem, totalMem, freeMem);
+        System.out.println("Toplam Paydaş Sayısı   : " + stakeholderRepo.getAll().size() + " (Aktif: " + stakeholderRepo.getActive().size() + ")");
+        System.out.println("Toplam Görev Sayısı    : " + taskRepo.getAll().size());
+
+        long doneCount = taskRepo.getAll().stream().filter(t -> t.getStatus() == TaskStatus.DONE).count();
+        double completionRate = taskRepo.getAll().isEmpty() ? 0.0 : ((double) doneCount / taskRepo.getAll().size()) * 100;
+        System.out.printf("Genel Tamamlanma Oranı : %%%.1f\n", completionRate);
+        System.out.println("Aktif Kullanıcı Rolü   : " + currentRole);
+        System.out.println("Sistem Durumu          : STABLE / HEALTHY");
         System.out.println("==========================================");
     }
 
