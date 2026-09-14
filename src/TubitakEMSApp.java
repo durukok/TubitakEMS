@@ -36,7 +36,7 @@ enum TaskPriority {
 }
 enum TaskStatus { TODO, IN_PROGRESS, DONE }
 
-// 3. STRATEGY PATTERN (MALİYET VE İNDİRİM HESAPLAMA)
+// 3. STRATEGY PATTERN
 interface CostStrategy {
     double applyDiscount(double baseCost);
     String getStrategyName();
@@ -48,16 +48,53 @@ class StandardCostStrategy implements CostStrategy {
 }
 
 class InstitutionalPartnerStrategy implements CostStrategy {
-    public double applyDiscount(double baseCost) { return baseCost * 0.85; } // %15 Kurumsal/TÜBİTAK indirimi
+    public double applyDiscount(double baseCost) { return baseCost * 0.85; }
     public String getStrategyName() { return "Kurumsal Partner İndirimi (%15)"; }
 }
 
 class UrgentProcurementStrategy implements CostStrategy {
-    public double applyDiscount(double baseCost) { return baseCost * 1.10; } // %10 Acil tedarik prim maliyeti
+    public double applyDiscount(double baseCost) { return baseCost * 1.10; }
     public String getStrategyName() { return "Acil Tedarik Primi (+%10)"; }
 }
 
-// 4. ÖN BELLEK KATMANI (IN-MEMORY CACHE)
+// 4. MEMENTO PATTERN (SİSTEM DURUMU GERİ ALMA)
+class SystemSnapshot {
+    private final List<String> stakeholderCsvLines;
+    private final List<String> taskCsvLines;
+    private final LocalDateTime timestamp;
+
+    public SystemSnapshot(List<Stakeholder> stakeholders, List<Task> tasks) {
+        this.stakeholderCsvLines = stakeholders.stream().map(Stakeholder::toCsvLine).collect(Collectors.toList());
+        this.taskCsvLines = tasks.stream().map(Task::toCsvLine).collect(Collectors.toList());
+        this.timestamp = LocalDateTime.now();
+    }
+
+    public List<String> getStakeholderCsvLines() { return stakeholderCsvLines; }
+    public List<String> getTaskCsvLines() { return taskCsvLines; }
+    public LocalDateTime getTimestamp() { return timestamp; }
+}
+
+class SystemCaretaker {
+    private final Deque<SystemSnapshot> history = new ArrayDeque<>();
+
+    public void saveSnapshot(List<Stakeholder> stakeholders, List<Task> tasks) {
+        history.push(new SystemSnapshot(stakeholders, tasks));
+        if (history.size() > 5) {
+            history.removeLast(); // Son 5 anlık görüntüyü tut
+        }
+    }
+
+    public Optional<SystemSnapshot> undo() {
+        if (history.isEmpty()) return Optional.empty();
+        return Optional.of(history.pop());
+    }
+
+    public boolean hasSnapshots() {
+        return !history.isEmpty();
+    }
+}
+
+// 5. ÖN BELLEK KATMANI
 class CacheManager {
     private static final Map<String, Object> cache = new HashMap<>();
     public static void put(String key, Object value) { cache.put(key, value); }
@@ -65,7 +102,7 @@ class CacheManager {
     public static void clear() { cache.clear(); }
 }
 
-// 5. OBSERVER PATTERN
+// 6. OBSERVER PATTERN
 interface TaskEventListener {
     void onTaskCreated(Task task);
     void onTaskStatusChanged(Task task, TaskStatus oldStatus, TaskStatus newStatus);
@@ -87,7 +124,7 @@ class SystemNotificationListener implements TaskEventListener {
     }
 }
 
-// 6. ASENKRON LOGLAMA
+// 7. ASENKRON LOGLAMA
 class AsyncNotificationService {
     private static final ExecutorService executor = Executors.newFixedThreadPool(2);
     private static final String LOG_FILE = "activity_logs.txt";
@@ -106,7 +143,7 @@ class AsyncNotificationService {
     public static void shutdown() { executor.shutdown(); }
 }
 
-// 7. MODELLER
+// 8. MODELLER
 class Stakeholder {
     private String id;
     private String name;
@@ -271,12 +308,13 @@ class Task {
     }
 }
 
-// 8. REPOSITORY
+// 9. REPOSITORY
 interface Repository<T> {
     void add(T item);
     List<T> getAll();
     Optional<T> findById(String id);
     void remove(T item);
+    void clearAll();
 }
 
 class StakeholderRepository implements Repository<Stakeholder> {
@@ -290,6 +328,7 @@ class StakeholderRepository implements Repository<Stakeholder> {
         return list.stream().filter(s -> s.getId().equalsIgnoreCase(id)).findFirst();
     }
     public void remove(Stakeholder item) { list.remove(item); CacheManager.clear(); }
+    public void clearAll() { list.clear(); CacheManager.clear(); }
 }
 
 class TaskRepository implements Repository<Task> {
@@ -300,9 +339,10 @@ class TaskRepository implements Repository<Task> {
         return list.stream().filter(t -> t.getId().equalsIgnoreCase(id)).findFirst();
     }
     public void remove(Task item) { list.remove(item); CacheManager.clear(); }
+    public void clearAll() { list.clear(); CacheManager.clear(); }
 }
 
-// 9. DOĞRULAMA
+// 10. DOĞRULAMA
 class ValidationHelper {
     private static final Pattern PHONE_PATTERN = Pattern.compile("^(\\+90|0)?[0-9]{10}$");
     private static final Pattern IBAN_PATTERN = Pattern.compile("^TR[0-9]{24}$");
@@ -327,7 +367,7 @@ class ValidationHelper {
     }
 }
 
-// 10. KALICILIK KATMANI
+// 11. KALICILIK VE ARŞİVLEME KATMANI
 class DataManager {
     private static final String STAKEHOLDER_FILE = "stakeholders.csv";
     private static final String TASK_FILE = "tasks.csv";
@@ -368,12 +408,30 @@ class DataManager {
             } catch (Exception ignored) {}
         }
     }
+
+    public static void createVersionedArchive(List<Stakeholder> stakeholders, List<Task> tasks) {
+        String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
+        String archiveFileName = "archive_backup_" + timestamp + ".csv";
+
+        try (PrintWriter pw = new PrintWriter(new FileWriter(archiveFileName))) {
+            pw.println("# STAKEHOLDERS");
+            for (Stakeholder s : stakeholders) pw.println(s.toCsvLine());
+            pw.println("# TASKS");
+            for (Task t : tasks) pw.println(t.toCsvLine());
+
+            System.out.println("-> Zaman damgalı arşiv başarıyla oluşturuldu: " + archiveFileName);
+            AsyncNotificationService.logAsync("Sistem arşivi oluşturuldu: " + archiveFileName);
+        } catch (IOException e) {
+            System.err.println("Arşivleme hatası: " + e.getMessage());
+        }
+    }
 }
 
-// 11. ANA UYGULAMA (CLI)
+// 12. ANA UYGULAMA (CLI)
 public class TubitakEMSApp {
     private static final StakeholderRepository stakeholderRepo = new StakeholderRepository();
     private static final TaskRepository taskRepo = new TaskRepository();
+    private static final SystemCaretaker caretaker = new SystemCaretaker();
     private static final List<TaskEventListener> listeners = new ArrayList<>();
     private static final Scanner scanner = new Scanner(System.in);
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
@@ -419,16 +477,18 @@ public class TubitakEMSApp {
         System.out.println("==========================================");
         System.out.println("1.  Aktif Paydaşları Listele");
         System.out.println("2.  Yeni Paydaş Ekle");
-        System.out.println("3.  Paydaş Durumu Güncelle");
+        System.out.println("3.  Paydaş Durumu Güncelle (Snapshot Alınır)");
         System.out.println("4.  Görevleri Listele");
         System.out.println("5.  Yeni Görev Ekle (Builder)");
-        System.out.println("6.  Görev Durumu Güncelle");
+        System.out.println("6.  Görev Durumu Güncelle (Snapshot Alınır)");
         System.out.println("7.  Ön Bellekli Bütçe Özeti (Cache)");
         System.out.println("8.  Operasyonel Risk ve Darboğaz Analizi");
-        System.out.println("9.  Maliyet Hesaplama Stratejileri (Strategy Pattern)");
-        System.out.println("10. Sistem Telemetri & Sağlık Dashboard'u");
-        System.out.println("11. Rol Değiştir (ADMIN / OPERATOR)");
-        System.out.println("12. Manuel Kaydet");
+        System.out.println("9.  Maliyet Hesaplama Stratejileri (Strategy)");
+        System.out.println("10. Sistemi Bir Önceki Duruma Geri Al (Undo / Memento)");
+        System.out.println("11. Veri Bütünlüğü ve Tutarlılık Denetimi");
+        System.out.println("12. Zaman Damgalı Arşiv Dosyası Oluştur");
+        System.out.println("13. Rol Değiştir (ADMIN / OPERATOR)");
+        System.out.println("14. Manuel Kaydet");
         System.out.println("0.  Çıkış");
         System.out.print("Seçiminiz: ");
     }
@@ -443,9 +503,11 @@ public class TubitakEMSApp {
         else if (choice.equals("7")) showCachedFinancialSummary();
         else if (choice.equals("8")) runRiskAnalysis();
         else if (choice.equals("9")) calculateWithStrategies();
-        else if (choice.equals("10")) showSystemHealthDashboard();
-        else if (choice.equals("11")) switchUserRole();
-        else if (choice.equals("12")) DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll());
+        else if (choice.equals("10")) rollbackState();
+        else if (choice.equals("11")) verifyDataIntegrity();
+        else if (choice.equals("12")) DataManager.createVersionedArchive(stakeholderRepo.getAll(), taskRepo.getAll());
+        else if (choice.equals("13")) switchUserRole();
+        else if (choice.equals("14")) DataManager.saveAll(stakeholderRepo.getAll(), taskRepo.getAll());
         else if (choice.equals("0")) return false;
         else System.out.println("Geçersiz seçim!");
         return true;
@@ -468,6 +530,8 @@ public class TubitakEMSApp {
     }
 
     private static void addStakeholder() throws ValidationException {
+        caretaker.saveSnapshot(stakeholderRepo.getAll(), taskRepo.getAll());
+
         System.out.println("\n--- YENİ PAYDAŞ EKLE ---");
         System.out.print("Kurum Adı: ");
         String name = scanner.nextLine().trim();
@@ -510,6 +574,8 @@ public class TubitakEMSApp {
         Stakeholder target = stakeholderRepo.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Paydaş bulunamadı: " + id));
 
+        caretaker.saveSnapshot(stakeholderRepo.getAll(), taskRepo.getAll());
+
         System.out.println("Yeni Durum: " + Arrays.toString(ContactStatus.values()));
         System.out.print("Seçim: ");
         ContactStatus newStatus = ContactStatus.valueOf(scanner.nextLine().trim().toUpperCase());
@@ -530,6 +596,8 @@ public class TubitakEMSApp {
     }
 
     private static void addTaskWithBuilder() {
+        caretaker.saveSnapshot(stakeholderRepo.getAll(), taskRepo.getAll());
+
         System.out.println("\n--- YENİ GÖREV EKLE (BUILDER) ---");
         System.out.print("Başlık: ");
         String title = scanner.nextLine().trim();
@@ -577,6 +645,8 @@ public class TubitakEMSApp {
         Task target = taskRepo.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Görev bulunamadı: " + id));
 
+        caretaker.saveSnapshot(stakeholderRepo.getAll(), taskRepo.getAll());
+
         System.out.println("Yeni Durum: " + Arrays.toString(TaskStatus.values()));
         System.out.print("Seçim: ");
         TaskStatus newStatus = TaskStatus.valueOf(scanner.nextLine().trim().toUpperCase());
@@ -587,6 +657,57 @@ public class TubitakEMSApp {
         listeners.forEach(l -> l.onTaskStatusChanged(target, oldStatus, newStatus));
         AsyncNotificationService.logAsync("Görev güncellendi: " + target.getTitle() + " -> " + newStatus);
         System.out.println("Görev durumu güncellendi.");
+    }
+
+    private static void rollbackState() throws AccessDeniedException {
+        if (currentRole != Role.ADMIN) {
+            throw new AccessDeniedException("Yalnızca ADMIN kullanıcılar geri alma işlemi gerçekleştirebilir!");
+        }
+
+        Optional<SystemSnapshot> snapshotOpt = caretaker.undo();
+        if (snapshotOpt.isEmpty()) {
+            System.out.println("Geri alınacak kayıtlı bir sistem anlık görüntüsü bulunamadı.");
+            return;
+        }
+
+        SystemSnapshot snap = snapshotOpt.get();
+        stakeholderRepo.clearAll();
+        taskRepo.clearAll();
+
+        for (String line : snap.getStakeholderCsvLines()) {
+            stakeholderRepo.add(Stakeholder.fromCsvLine(line));
+        }
+        for (String line : snap.getTaskCsvLines()) {
+            taskRepo.add(Task.fromCsvLine(line));
+        }
+
+        System.out.println("-> Sistem başarıyla geri alındı! (Snapshot Zamanı: " + snap.getTimestamp().format(DateTimeFormatter.ofPattern("HH:mm:ss")) + ")");
+        AsyncNotificationService.logAsync("Sistem durumu Memento ile geri alındı.");
+    }
+
+    private static void verifyDataIntegrity() {
+        System.out.println("\n==========================================");
+        System.out.println("     VERİ BÜTÜNLÜĞÜ VE TUTARLILIK DENETİMİ");
+        System.out.println("==========================================");
+
+        Set<String> stakeholderIds = stakeholderRepo.getAll().stream().map(Stakeholder::getId).collect(Collectors.toSet());
+        List<Task> orphanedTasks = taskRepo.getAll().stream()
+                .filter(t -> t.getAssignedStakeholderId() != null && !stakeholderIds.contains(t.getAssignedStakeholderId()))
+                .collect(Collectors.toList());
+
+        long activeWithNoBudget = stakeholderRepo.getActive().stream().filter(s -> s.getBudget() <= 0).count();
+
+        System.out.println("1. Yetim / Bağlantısız Görev Sayısı (Orphaned): " + orphanedTasks.size());
+        orphanedTasks.forEach(t -> System.out.println("   - [HATA] Görev ID: " + t.getId() + " tanımsız Paydaş ID referansına sahip: " + t.getAssignedStakeholderId()));
+
+        System.out.println("2. Bütçesi Tanımsız Aktif Paydaş Sayısı: " + activeWithNoBudget);
+
+        if (orphanedTasks.isEmpty() && activeWithNoBudget == 0) {
+            System.out.println("\nSonuç: Bütünlük denetimi başarılı. Herhangi bir referans uyumsuzluğu tespit edilmedi.");
+        } else {
+            System.out.println("\nSonuç: Sistemde veri tutarsızlıkları mevcut. İlgili kayıtları kontrol ediniz.");
+        }
+        System.out.println("==========================================");
     }
 
     private static void showCachedFinancialSummary() {
@@ -652,29 +773,8 @@ public class TubitakEMSApp {
 
         for (CostStrategy strat : strategies) {
             double simulated = strat.applyDiscount(totalBaseCost);
-            System.out.printf("Strateji: %-32s -> Hesaplanan Tutar: %10.2f TL\n", strat.getStrategyName(), simulated);
+            System.out.printf("Strateji: %-32s -> Tutar: %10.2f TL\n", strat.getStrategyName(), simulated);
         }
-        System.out.println("==========================================");
-    }
-
-    private static void showSystemHealthDashboard() {
-        Runtime runtime = Runtime.getRuntime();
-        long totalMem = runtime.totalMemory() / (1024 * 1024);
-        long freeMem = runtime.freeMemory() / (1024 * 1024);
-        long usedMem = totalMem - freeMem;
-
-        System.out.println("\n==========================================");
-        System.out.println("     SİSTEM SAĞLIK VE TELEMETRİ DASHBOARD ");
-        System.out.println("==========================================");
-        System.out.printf("JVM Bellek Kullanımı   : %d MB / %d MB (Serbest: %d MB)\n", usedMem, totalMem, freeMem);
-        System.out.println("Toplam Paydaş Sayısı   : " + stakeholderRepo.getAll().size() + " (Aktif: " + stakeholderRepo.getActive().size() + ")");
-        System.out.println("Toplam Görev Sayısı    : " + taskRepo.getAll().size());
-
-        long doneCount = taskRepo.getAll().stream().filter(t -> t.getStatus() == TaskStatus.DONE).count();
-        double completionRate = taskRepo.getAll().isEmpty() ? 0.0 : ((double) doneCount / taskRepo.getAll().size()) * 100;
-        System.out.printf("Genel Tamamlanma Oranı : %%%.1f\n", completionRate);
-        System.out.println("Aktif Kullanıcı Rolü   : " + currentRole);
-        System.out.println("Sistem Durumu          : STABLE / HEALTHY");
         System.out.println("==========================================");
     }
 
